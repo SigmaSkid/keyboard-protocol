@@ -132,6 +132,10 @@ export class RedragonM484HidClient {
     return this.run(() => this.session.setLightingBrightness(brightness));
   }
 
+  probeDeadZones(authorization: "experimental-dead-zone-query") {
+    return this.run(() => this.session.probeDeadZones(authorization));
+  }
+
   readAntiShake(): Promise<number> {
     return this.run(() => this.session.readAntiShake());
   }

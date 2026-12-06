@@ -1,3 +1,4 @@
+import { assembleM484DeadZones, M484_DEAD_ZONE_QUERY, type M484DeadZoneProbe } from "./dead-zones.ts";
 import { matchesM484BackupIdentity, parseM484SettingsBackup, type M484SettingsBackup } from "./backup.ts";
 import {
   decodeM484AntiShake, decodeM484Capabilities, decodeM484FnMask, decodeM484KeySettings, decodeM484Lighting,
@@ -264,6 +265,34 @@ export class M484Session {
       if (current === hz) return current;
       if (!supported.includes(current)) throw new Error("The current polling rate cannot be restored by this driver.");
       return this.writePollingRate(hz);
+    });
+  }
+
+  /** Experimental Windows-format query only. Silence is a valid probe result.
+   * Do not substitute the zero-length WebHID query/reset or issue table writes.
+   */
+  probeDeadZones(authorization: "experimental-dead-zone-query"): Promise<M484DeadZoneProbe> {
+    if (authorization !== "experimental-dead-zone-query") return Promise.reject(new Error("Explicit dead-zone probe authorization required."));
+    return this.serialized(async () => {
+      await this.writableModel();
+      const before = await this.readConfigurationNow();
+      const antiShakeBefore = await this.readAntiShakeNow();
+      const frames: number[][] = [];
+      let discarded = 0;
+      const detach = this.transport.onInputReport((id, frame) => {
+        if (id !== M484_REPORT_ID || frame[0] !== 0x26) return;
+        if (frames.length < 64) frames.push(Array.from(frame));
+        else discarded++;
+      });
+      try {
+        await this.request(M484_DEAD_ZONE_QUERY);
+        await new Promise(resolve => setTimeout(resolve, 1200));
+      } finally { detach(); }
+      const after = await this.readConfigurationNow();
+      const antiShakeAfter = await this.readAntiShakeNow();
+      return { frames, discarded, ...assembleM484DeadZones(frames),
+        advertised: before.capabilities.deadZones,
+        readableSettingsUnchanged: JSON.stringify(before) === JSON.stringify(after) && antiShakeBefore === antiShakeAfter };
     });
   }
 
